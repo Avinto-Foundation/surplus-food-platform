@@ -1,4 +1,5 @@
 from rest_framework import serializers
+from django.contrib.auth.password_validation import validate_password
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from .models import User
 
@@ -10,11 +11,25 @@ class UserSerializer(serializers.ModelSerializer):
 
 
 class RegisterSerializer(serializers.ModelSerializer):
-    password = serializers.CharField(write_only=True, min_length=6)
+    password = serializers.CharField(
+        write_only=True, 
+        min_length=8,
+        validators=[validate_password]
+)
 
     class Meta:
         model = User
         fields = ['id', 'username', 'email', 'password', 'role', 'phone', 'organization_name']
+        extra_kwargs = {
+            'role': {'required': False}
+        }
+
+    def validate_role(self, value):
+        if value == User.Role.ADMIN:
+            raise serializers.ValidationError(
+                "You cannot register as an Admin."
+            )
+        return value
 
     def create(self, validated_data):
         return User.objects.create_user(
