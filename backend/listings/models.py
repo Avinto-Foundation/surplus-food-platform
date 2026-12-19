@@ -7,6 +7,17 @@ from django.utils import timezone
 
 
 class FoodListing(models.Model):
+    class Category(models.TextChoices):
+        FRUITS = 'FRUITS', 'Fruits'
+        VEGETABLES = 'VEGETABLES', 'Vegetables'
+        BAKERY = 'BAKERY', 'Bakery'
+        DAIRY = 'DAIRY', 'Dairy'
+        MEALS = 'MEALS', 'Prepared Meals'
+        SNACKS = 'SNACKS', 'Snacks'
+        MEAT = 'MEAT', 'Meat'
+        SEAFOOD = 'SEAFOOD', 'Seafood'
+        OTHER = 'OTHER', 'Other'
+
     vendor = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
@@ -15,6 +26,16 @@ class FoodListing(models.Model):
 
     name = models.CharField(max_length=255)
     description = models.TextField()
+    category = models.CharField(
+        max_length=20,
+        choices=Category.choices,
+        default=Category.OTHER
+    )
+    image = models.ImageField(
+        upload_to='food_listings/',
+        blank=True,
+        null=True
+    )
     quantity = models.PositiveIntegerField()
 
     original_price = models.DecimalField(
@@ -93,4 +114,3 @@ class CharityAllocation(models.Model):
 
     def __str__(self):
         return f"{self.listing.name} allocated to {self.charity.username}"
-

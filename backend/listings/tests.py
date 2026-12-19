@@ -2,7 +2,7 @@
 from datetime import timedelta
 from decimal import Decimal
 
-from django.test import TestCase
+from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -150,4 +150,320 @@ class ClaimListingTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertFalse(
             Claim.objects.filter(listing=self.listing).exists()
+        )
+
+
+class CharityAllocationTests(TestCase):
+
+    def setUp(self):
+        self.client = APIClient()
+
+        self.charity = User.objects.create_user(
+            username="charity_test",
+            email="charity_test@example.com",
+            password="TestPassword123!",
+            role=User.Role.CHARITY
+        )
+
+        self.charity2 = User.objects.create_user(
+            username="charity_test2",
+            email="charity_test2@example.com",
+            password="TestPassword123!",
+            role=User.Role.CHARITY
+        )
+
+        self.vendor = User.objects.create_user(
+            username="vendor_test",
+            email="vendor_test@example.com",
+            password="TestPassword123!",
+            role=User.Role.VENDOR
+        )
+
+        self.buyer = User.objects.create_user(
+            username="buyer_test",
+            email="buyer_test@example.com",
+            password="TestPassword123!",
+            role=User.Role.BUYER
+        )
+
+        self.listing = FoodListing.objects.create(
+            vendor=self.vendor,
+            name="Fresh Bread",
+            description="Fresh bakery bread",
+            quantity=10,
+            original_price=Decimal("500.00"),
+            current_price=Decimal("500.00"),
+            expiry_date=timezone.now() + timedelta(hours=1)
+        )
+
+        self.url = (
+            f"/api/listings/charity/{self.listing.id}/allocate/"
+        )
+
+    def test_charity_can_allocate_listing(self):
+        self.client.force_authenticate(user=self.charity)
+
+        response = self.client.post(self.url)
+
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(
+            CharityAllocation.objects.filter(
+                listing=self.listing,
+                charity=self.charity
+            ).exists()
+        )
+
+    def test_vendor_cannot_allocate_listing(self):
+        self.client.force_authenticate(user=self.vendor)
+
+        response = self.client.post(self.url)
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_buyer_cannot_allocate_listing(self):
+        self.client.force_authenticate(user=self.buyer)
+
+        response = self.client.post(self.url)
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_listing_cannot_be_allocated_twice(self):
+        CharityAllocation.objects.create(
+            listing=self.listing,
+            charity=self.charity
+        )
+
+        self.client.force_authenticate(user=self.charity2)
+
+        response = self.client.post(self.url)
+
+        self.assertEqual(response.status_code, 400)
+
+    def test_buyer_claimed_listing_cannot_be_allocated(self):
+        Claim.objects.create(
+            listing=self.listing,
+            buyer=self.buyer
+        )
+
+        self.client.force_authenticate(user=self.charity)
+
+        response = self.client.post(self.url)
+
+        self.assertEqual(response.status_code, 400)
+
+    def test_listing_outside_charity_window_cannot_be_allocated(self):
+        self.listing.expiry_date = (
+            timezone.now() + timedelta(hours=5)
+        )
+        self.listing.save()
+
+        self.client.force_authenticate(user=self.charity)
+
+        response = self.client.post(self.url)
+
+        self.assertEqual(response.status_code, 400)
+
+    def test_expired_listing_cannot_be_allocated(self):
+        self.listing.expiry_date = (
+            timezone.now() - timedelta(hours=1)
+        )
+        self.listing.save()
+
+        self.client.force_authenticate(user=self.charity)
+
+        response = self.client.post(self.url)
+
+        self.assertEqual(response.status_code, 400)
+
+
+import threading
+from django.db import close_old_connections
+from django.test import TransactionTestCase
+
+
+class CharityAllocationConcurrencyTests(TransactionTestCase):
+
+    reset_sequences = True
+
+    def setUp(self):
+        self.vendor = User.objects.create_user(
+            username="concurrent_vendor",
+            email="concurrent_vendor@example.com",
+            password="TestPassword123!",
+            role=User.Role.VENDOR
+        )
+
+        self.charity1 = User.objects.create_user(
+            username="concurrent_charity1",
+            email="concurrent_charity1@example.com",
+            password="TestPassword123!",
+            role=User.Role.CHARITY
+        )
+
+        self.charity2 = User.objects.create_user(
+            username="concurrent_charity2",
+            email="concurrent_charity2@example.com",
+            password="TestPassword123!",
+            role=User.Role.CHARITY
+        )
+
+        self.listing = FoodListing.objects.create(
+            vendor=self.vendor,
+            name="Concurrent Test Bread",
+            description="Bread for concurrency testing",
+            quantity=10,
+            original_price=Decimal("500.00"),
+            current_price=Decimal("500.00"),
+            expiry_date=timezone.now() + timedelta(hours=1)
+        )
+
+    def test_two_charities_cannot_allocate_same_listing(self):
+        results = []
+        errors = []
+        barrier = threading.Barrier(2)
+
+        def allocate(charity_id):
+            close_old_connections()
+
+            try:
+                client = APIClient()
+                charity = User.objects.get(id=charity_id)
+                client.force_authenticate(user=charity)
+
+                barrier.wait(timeout=10)
+
+                response = client.post(
+                    f"/api/listings/charity/{self.listing.id}/allocate/"
+                )
+
+                results.append(response.status_code)
+
+            except Exception as exc:
+                errors.append(str(exc))
+
+            finally:
+                close_old_connections()
+
+        threads = [
+            threading.Thread(
+                target=allocate,
+                args=(self.charity1.id,)
+            ),
+            threading.Thread(
+                target=allocate,
+                args=(self.charity2.id,)
+            ),
+        ]
+
+        for thread in threads:
+            thread.start()
+
+        for thread in threads:
+            thread.join(timeout=20)
+
+        self.assertFalse(
+            any(thread.is_alive() for thread in threads),
+            "A concurrency test thread did not finish."
+        )
+        self.assertEqual(errors, [])
+        self.assertEqual(results.count(201), 1)
+        self.assertEqual(results.count(400), 1)
+        self.assertEqual(
+            CharityAllocation.objects.filter(
+                listing=self.listing
+            ).count(),
+            1
+        )
+
+
+class BuyerClaimConcurrencyTests(TransactionTestCase):
+
+    reset_sequences = True
+
+    def setUp(self):
+        self.vendor = User.objects.create_user(
+            username="claim_vendor",
+            email="claim_vendor@example.com",
+            password="TestPassword123!",
+            role=User.Role.VENDOR
+        )
+
+        self.buyer1 = User.objects.create_user(
+            username="concurrent_buyer1",
+            email="concurrent_buyer1@example.com",
+            password="TestPassword123!",
+            role=User.Role.BUYER
+        )
+
+        self.buyer2 = User.objects.create_user(
+            username="concurrent_buyer2",
+            email="concurrent_buyer2@example.com",
+            password="TestPassword123!",
+            role=User.Role.BUYER
+        )
+
+        self.listing = FoodListing.objects.create(
+            vendor=self.vendor,
+            name="Concurrent Test Apples",
+            description="Apples for concurrency testing",
+            quantity=10,
+            original_price=Decimal("1000.00"),
+            current_price=Decimal("1000.00"),
+            expiry_date=timezone.now() + timedelta(hours=20)
+        )
+
+    def test_two_buyers_cannot_claim_same_listing(self):
+        results = []
+        errors = []
+        barrier = threading.Barrier(2)
+
+        def claim(buyer_id):
+            close_old_connections()
+
+            try:
+                client = APIClient()
+                buyer = User.objects.get(id=buyer_id)
+                client.force_authenticate(user=buyer)
+
+                barrier.wait(timeout=10)
+
+                response = client.post(
+                    f"/api/listings/{self.listing.id}/claim/"
+                )
+
+                results.append(response.status_code)
+
+            except Exception as exc:
+                errors.append(str(exc))
+
+            finally:
+                close_old_connections()
+
+        threads = [
+            threading.Thread(
+                target=claim,
+                args=(self.buyer1.id,)
+            ),
+            threading.Thread(
+                target=claim,
+                args=(self.buyer2.id,)
+            ),
+        ]
+
+        for thread in threads:
+            thread.start()
+
+        for thread in threads:
+            thread.join(timeout=20)
+
+        self.assertFalse(
+            any(thread.is_alive() for thread in threads),
+            "A concurrency test thread did not finish."
+        )
+        self.assertEqual(errors, [])
+        self.assertEqual(results.count(201), 1)
+        self.assertEqual(results.count(400), 1)
+        self.assertEqual(
+            Claim.objects.filter(listing=self.listing).count(),
+            1
         )

@@ -1,6 +1,7 @@
 
 from decimal import Decimal
 
+from django.utils import timezone
 from rest_framework import serializers
 from drf_spectacular.utils import extend_schema_field
 
@@ -17,6 +18,8 @@ class FoodListingSerializer(serializers.ModelSerializer):
             'vendor',
             'name',
             'description',
+            'category',
+            'image',
             'quantity',
             'original_price',
             'current_price',
@@ -30,6 +33,30 @@ class FoodListingSerializer(serializers.ModelSerializer):
             'current_price',
             'created_at',
         ]
+
+        extra_kwargs = {
+            'category': {
+                'required': False,
+            },
+            'image': {
+                'required': False,
+                'allow_null': True,
+            },
+        }
+
+    def validate_original_price(self, value):
+        if value <= Decimal('0'):
+            raise serializers.ValidationError(
+                "Original price must be greater than zero."
+            )
+        return value
+
+    def validate_expiry_date(self, value):
+        if value <= timezone.now():
+            raise serializers.ValidationError(
+                "Expiry date must be in the future."
+            )
+        return value
 
     @extend_schema_field(
         serializers.DecimalField(max_digits=10, decimal_places=2)
