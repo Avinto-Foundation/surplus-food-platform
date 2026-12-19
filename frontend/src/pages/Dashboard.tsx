@@ -245,27 +245,29 @@ export default function Dashboard() {
     return categories[value] || value;
   };
 
-  const renderListingImage = (listing: Listing) => {
-    if (!listing.image) return null;
+const renderListingImage = (listing: Listing) => {
+  if (!listing.image) return null;
 
-    const imageUrl = listing.image.startsWith('http')
-      ? listing.image
-      : `http://localhost:8000${listing.image.startsWith('/') ? '' : '/'}${listing.image}`;
+  const backendUrl = (
+    api.defaults.baseURL || window.location.origin
+  ).replace(/\/api\/?$/, '/');
 
-    return (
-      <img
-        src={imageUrl}
-        alt={listing.name}
-        style={{
-          width: '100%',
-          maxWidth: 250,
-          height: 180,
-          objectFit: 'cover',
-          borderRadius: 8,
-        }}
-      />
-    );
-  };
+  const imageUrl = new URL(listing.image, backendUrl).toString();
+
+  return (
+    <img
+      src={imageUrl}
+      alt={listing.name}
+      style={{
+        width: '100%',
+        maxWidth: 250,
+        height: 180,
+        objectFit: 'cover',
+        borderRadius: 8,
+      }}
+    />
+  );
+};
 
   return (
     <div style={{
