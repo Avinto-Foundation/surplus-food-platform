@@ -4,6 +4,7 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import Login from './pages/Login';
 import Register from './pages/Register';
 import Dashboard from './pages/Dashboard';
+import MyClaims from './pages/MyClaims';
 
 function ProtectedRoute({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
@@ -27,6 +28,14 @@ export default function App() {
               </ProtectedRoute>
             }
           />
+          <Route
+          path="/my-claims"
+          element={
+          <ProtectedRoute>
+      <MyClaims />
+    </ProtectedRoute>
+  }
+/>
         </Routes>
       </BrowserRouter>
     </AuthProvider>

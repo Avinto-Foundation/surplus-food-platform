@@ -245,29 +245,29 @@ export default function Dashboard() {
     return categories[value] || value;
   };
 
-const renderListingImage = (listing: Listing) => {
-  if (!listing.image) return null;
+  const renderListingImage = (listing: Listing) => {
+    if (!listing.image) return null;
 
-  const backendUrl = (
-    api.defaults.baseURL || window.location.origin
-  ).replace(/\/api\/?$/, '/');
+    const backendUrl = (
+      api.defaults.baseURL || window.location.origin
+    ).replace(/\/api\/?$/, '/');
 
-  const imageUrl = new URL(listing.image, backendUrl).toString();
+    const imageUrl = new URL(listing.image, backendUrl).toString();
 
-  return (
-    <img
-      src={imageUrl}
-      alt={listing.name}
-      style={{
-        width: '100%',
-        maxWidth: 250,
-        height: 180,
-        objectFit: 'cover',
-        borderRadius: 8,
-      }}
-    />
-  );
-};
+    return (
+      <img
+        src={imageUrl}
+        alt={listing.name}
+        style={{
+          width: '100%',
+          maxWidth: 250,
+          height: 180,
+          objectFit: 'cover',
+          borderRadius: 8,
+        }}
+      />
+    );
+  };
 
   return (
     <div style={{
@@ -427,6 +427,12 @@ const renderListingImage = (listing: Listing) => {
       {/* BUYER */}
       {user.role === 'BUYER' && (
         <>
+          <h2>My Account</h2>
+
+          <button onClick={() => navigate('/my-claims')}>
+            View My Claims
+          </button>
+
           <h2>Available Food Listings</h2>
 
           {message && <p style={{ color: 'green' }}>{message}</p>}

@@ -7,6 +7,7 @@ from .views import (
     CharityListingView,
     CharityAllocationView,
     VendorMyListingsView,
+    BuyerMyClaimsView,
 )
 
 urlpatterns = [
@@ -31,4 +32,11 @@ urlpatterns = [
         CharityAllocationView.as_view(),
         name='charity-allocation'
     ),
+
+    path(
+    'my-claims/',
+    BuyerMyClaimsView.as_view(),
+    name='buyer-my-claims'
+    ),
+
 ]
