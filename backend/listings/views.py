@@ -15,6 +15,9 @@ from .models import FoodListing, Claim, CharityAllocation
 from .serializers import FoodListingSerializer
 
 
+CHARITY_WINDOW = timedelta(hours=2)
+
+
 class FoodListingListCreateView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
@@ -22,19 +25,19 @@ class FoodListingListCreateView(APIView):
         responses={200: FoodListingSerializer(many=True)}
     )
     def get(self, request):
+        now = timezone.now()
+        charity_deadline = now + CHARITY_WINDOW
+
+        # Regular buyers only see food with more than 2 hours remaining.
         listings = FoodListing.objects.filter(
-            expiry_date__gt=timezone.now()
+            expiry_date__gt=charity_deadline
         ).exclude(
             claim__isnull=False
         ).exclude(
             charity_allocation__isnull=False
         ).order_by('expiry_date')
 
-        serializer = FoodListingSerializer(
-            listings,
-            many=True
-        )
-
+        serializer = FoodListingSerializer(listings, many=True)
         return Response(serializer.data)
 
     @extend_schema(
@@ -76,7 +79,7 @@ class ClaimListingView(APIView):
                 description="Food listing claimed successfully."
             ),
             400: OpenApiResponse(
-                description="Listing expired, already claimed, or allocated to charity."
+                description="Listing expired, entered charity pool, or was already claimed."
             ),
             403: OpenApiResponse(
                 description="Only Buyers can claim food."
@@ -96,9 +99,25 @@ class ClaimListingView(APIView):
                 id=listing_id
             )
 
-            if listing.expiry_date <= timezone.now():
+            now = timezone.now()
+            remaining_time = listing.expiry_date - now
+
+            if remaining_time.total_seconds() <= 0:
                 return Response(
                     {"error": "This food listing has expired."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            # Once the listing enters its final 2 hours,
+            # it belongs to the charity pool.
+            if remaining_time <= CHARITY_WINDOW:
+                return Response(
+                    {
+                        "error": (
+                            "This listing is now available "
+                            "for charities and cannot be claimed by buyers."
+                        )
+                    },
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
@@ -110,12 +129,7 @@ class ClaimListingView(APIView):
 
             if CharityAllocation.objects.filter(listing=listing).exists():
                 return Response(
-                    {
-                        "error": (
-                            "This food listing has already been "
-                            "allocated to a Charity."
-                        )
-                    },
+                    {"error": "This listing has already been allocated to a charity."},
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
@@ -152,22 +166,19 @@ class CharityListingView(APIView):
             )
 
         now = timezone.now()
-        allocation_deadline = now + timedelta(hours=2)
+        charity_deadline = now + CHARITY_WINDOW
 
+        # The charity pool is automatically determined by expiry time.
         listings = FoodListing.objects.filter(
             expiry_date__gt=now,
-            expiry_date__lte=allocation_deadline
+            expiry_date__lte=charity_deadline
         ).exclude(
             claim__isnull=False
         ).exclude(
             charity_allocation__isnull=False
         ).order_by('expiry_date')
 
-        serializer = FoodListingSerializer(
-            listings,
-            many=True
-        )
-
+        serializer = FoodListingSerializer(listings, many=True)
         return Response(serializer.data)
 
 
@@ -178,23 +189,20 @@ class CharityAllocationView(APIView):
         request=None,
         responses={
             201: OpenApiResponse(
-                description="Food successfully allocated to charity."
+                description="Food successfully claimed by charity."
             ),
             400: OpenApiResponse(
-                description=(
-                    "Food is expired, outside the allocation window, "
-                    "already claimed, or already allocated."
-                )
+                description="Food is expired, outside charity window, or already claimed."
             ),
             403: OpenApiResponse(
-                description="Only Charities can allocate food."
-            ),
+                description="Only Charities can claim food."
+            )
         }
     )
     def post(self, request, listing_id):
         if request.user.role != 'CHARITY':
             return Response(
-                {"error": "Only Charities can allocate food."},
+                {"error": "Only Charities can claim food from the charity pool."},
                 status=status.HTTP_403_FORBIDDEN
             )
 
@@ -213,12 +221,12 @@ class CharityAllocationView(APIView):
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
-            if remaining_time > timedelta(hours=2):
+            if remaining_time > CHARITY_WINDOW:
                 return Response(
                     {
                         "error": (
-                            "This listing is not yet eligible "
-                            "for charity allocation."
+                            "This listing is not yet available "
+                            "in the charity pool."
                         )
                     },
                     status=status.HTTP_400_BAD_REQUEST
@@ -226,23 +234,13 @@ class CharityAllocationView(APIView):
 
             if Claim.objects.filter(listing=listing).exists():
                 return Response(
-                    {
-                        "error": (
-                            "This listing has already been "
-                            "claimed by a Buyer."
-                        )
-                    },
+                    {"error": "This listing has already been claimed by a buyer."},
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
             if CharityAllocation.objects.filter(listing=listing).exists():
                 return Response(
-                    {
-                        "error": (
-                            "This listing has already been "
-                            "allocated to a Charity."
-                        )
-                    },
+                    {"error": "Another charity has already claimed this listing."},
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
@@ -253,10 +251,31 @@ class CharityAllocationView(APIView):
 
         return Response(
             {
-                "message": "Food successfully allocated to charity.",
+                "message": "Food successfully claimed from the charity pool.",
                 "listing": listing.name,
                 "charity": request.user.username,
                 "allocated_at": allocation.allocated_at,
             },
             status=status.HTTP_201_CREATED
         )
+
+class VendorMyListingsView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    @extend_schema(
+        responses={200: FoodListingSerializer(many=True)}
+    )
+    def get(self, request):
+        if request.user.role != 'VENDOR':
+            return Response(
+                {"error": "Only Vendors can view their own listings."},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        listings = FoodListing.objects.filter(
+            vendor=request.user
+        ).order_by('-created_at')
+
+        serializer = FoodListingSerializer(listings, many=True)
+
+        return Response(serializer.data, status=status.HTTP_200_OK)
