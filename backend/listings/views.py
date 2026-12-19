@@ -279,3 +279,40 @@ class VendorMyListingsView(APIView):
         serializer = FoodListingSerializer(listings, many=True)
 
         return Response(serializer.data, status=status.HTTP_200_OK)
+
+
+class BuyerMyClaimsView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    @extend_schema(
+        responses={
+            200: OpenApiResponse(
+                description="List of food listings claimed by the buyer."
+            ),
+            403: OpenApiResponse(
+                description="Only Buyers can view their claims."
+            )
+        }
+    )
+    def get(self, request):
+        if request.user.role != 'BUYER':
+            return Response(
+                {"error": "Only Buyers can view their claims."},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        claims = Claim.objects.filter(
+            buyer=request.user
+        ).select_related(
+            'listing'
+        ).order_by('-claimed_at')
+
+        data = []
+
+        for claim in claims:
+            listing_data = FoodListingSerializer(claim.listing).data
+            listing_data['claimed_at'] = claim.claimed_at
+            data.append(listing_data)
+
+        return Response(data, status=status.HTTP_200_OK)
+
